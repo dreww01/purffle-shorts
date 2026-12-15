@@ -12,7 +12,7 @@ render, scheduling, retries. Do not add code for something a rule below already 
 | # | Rule |
 |---|------|
 | 1 | TikTok account: `@itgetsworse.stories`. Display name: "it gets worse". |
-| 2 | One niche only: fictional morbid stories (post-apocalyptic, zombies). No real history, war or medicine. |
+| 2 | One niche: grim survival and post-apocalyptic stories (outbreaks, gas, zombies and more), all made up. No real history, war or medicine. |
 | 3 | Every video is fiction and says so: the description ends with "Fiction." |
 | 4 | Follow TikTok rules: nothing sexual, no gore in the pictures. Grim detail lives in the narration, not in blood on screen. |
 | 5 | Name the zombies when they matter to the story (Walter, for one). |
@@ -21,13 +21,19 @@ render, scheduling, retries. Do not add code for something a rule below already 
 
 | # | Rule |
 |---|------|
-| 1 | One story is 10 parts. Write all 10 before rendering any. |
-| 2 | A part runs 1:30 to 2:00 (90 to 120 seconds). Never more than 2:00. About 290 to 330 narration words gives that. |
+| 1 | A story is 10 to 15 parts, more if the story needs it. Write every part before rendering any. |
+| 2 | A part runs 1:30 to 2:00 (90 to 120 seconds). Never more than 2:00. The voice speaks about 3.2 words a second, so write 300 to 340 narration words. |
 | 3 | 12 scenes per part. Each scene is one picture. |
 | 4 | Each part ends on a cliffhanger. No "Part X tomorrow" line, no "Follow for more" line. |
-| 5 | Part 1 opens with the hook in its first sentence. Later parts open with one line that recaps where we are. |
-| 6 | First person, short spoken sentences, the narrator is the hero. |
-| 7 | A new story never reuses the plot or characters of an earlier one. |
+| 5 | Part 1 must hook in its first sentence, and every story opens differently: a line from the future, a strange fact ("Claire never made spelling mistakes. Remember that."), a mid-action moment, a confession. Never the same opening twice in a row. A normal day before the disaster can take Parts 1 and 2 if it builds dread. Later parts open with one line that recaps where we are. |
+| 6 | Anything unusual the hero has (a gas mask, a weapon, a key card) gets its own scene showing how he got it. |
+| 7 | First person, and the narrator is the hero. Every story has someone worth saving: a partner, a child, a parent. |
+| 8 | Twists: a small shock at the end of every part, and a big twist about every 2 to 3 parts. Set up each big twist with clues in earlier parts. Not too many: the viewer must always know what the hero wants. |
+| 9 | Each story has its own trapped place: hospital, skyscraper, ship, office, underground, lab, apartment block. Very grim, within TikTok's rules. |
+| 10 | Names: ordinary names that were common in the decade each character was born, each starting with a different letter. No titles such as "Dr." for main characters. Play the names through the voice before rendering. |
+| 11 | Emotion lives in the writing (the free voice has no emotion setting): what the narrator feels, what he loves and stands to lose, small warm moments before the horror. |
+| 12 | Smooth voice: join sentences with commas and "and". The voice stops fully after every full stop, so at most one or two very short lines per part ("Too far."), saved for the biggest moment. |
+| 13 | A new story never reuses the plot or characters of an earlier one. |
 
 ## 3. Characters stay the same in every picture
 
@@ -62,15 +68,34 @@ script there. Fields:
 | 6 | `description` | `Part N.` then one or two teaser lines, then `Fiction.` |
 | 7 | `hashtags` | 5 tags, the same for the whole story, for example `#zombieoutbreak #zombie #stickmananimation #story #horrorstory` |
 | 8 | `tags` | 6 plain-word tags |
-| 9 | `scenes` | 12 of `{narration, image_prompt, search_query, speaker, emphasis}` |
+| 9 | `scenes` | 12 of `{narration, image_prompt, search_query, speaker, emphasis}`, plus `mood` where the feeling changes (below) |
 
 The caption on TikTok is the title plus the description and hashtags. The tool builds it.
+
+### Mood music
+
+The music under the voice follows the feeling of the story. Put `"mood": "<name>"` on the scene where the
+feeling changes; the scenes after it keep that mood until another scene names a new one. The tool fades one
+track into the next. The moods and their tracks are in [moods/README.md](../moods/README.md): `calm`, `love`,
+`unease`, `tension`, `action`, `horror`, `grief`, `hope`, `mystery`, `resolve`, `silence`.
+
+| # | Rule |
+|---|------|
+| 1 | Pick moods the way a viewer feels the scene, not the way the words read: the girlfriend's text is `love`, the empty square after it is `unease`. |
+| 2 | 2 to 4 moods per part. One every scene is too busy; one for the whole part is flat. |
+| 3 | Name a mood on the first scene, so the music starts with the video. |
+| 4 | The cliffhanger scene usually turns to `tension`, `horror` or `silence`. Save `silence` for the biggest moment, at most once a part. |
+| 5 | Keep `love` for the person worth saving; it lets the viewer feel what the hero can lose. |
 
 ## 6. Render
 
 The render settings are in `.env`: `LAYOUT=series`, `CAPTIONS=false` (TikTok's own captions are used),
 `VISUAL_SOURCES=openai-images`, `IMAGE_MODEL=gpt-image-2`, `IMAGE_QUALITY=high`, and for failure handling
 `IMAGE_RETRIES=5`, `IMAGE_RETRY_SECONDS=30`, `REQUIRE_PICTURES=true`.
+Voice and music: `TTS_RATE=+0%`, `MUSIC_DUCKING=false`, `MUSIC_VOLUME=0.28`. The mood music (section 5) then sits
+about 13 to 17 dB under the voice. `MUSIC_DIR` (for example `media/ambience/city-night`) is used only for a part
+whose scenes name no mood. If it is too loud on a finished part, remix only the audio from the part's `work/` folder; never
+re-render the pictures for it.
 
 ```bash
 source venv/bin/activate

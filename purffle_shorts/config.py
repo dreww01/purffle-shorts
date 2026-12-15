@@ -187,6 +187,7 @@ class Settings:
     music_file: str = "back.mp3"
     music_volume: float = 0.14
     music_ducking: bool = True
+    moods_dir: str = "moods"          # one folder per mood (moods/README.md); used when scenes name a mood
     loudness_lufs: float = -14.0
     voice_enhance: bool = True        # rumble cut, de-esser and gentle compression on the voice
     sound_effects: bool = True        # whoosh on scene changes, pop per text message, hit under the hook
@@ -372,6 +373,7 @@ class Settings:
             music_file=_env("MUSIC_FILE", d.music_file),
             music_volume=max(0.0, _float("MUSIC_VOLUME", d.music_volume, "SHORTS_MUSIC_VOLUME")),
             music_ducking=_bool(_env("MUSIC_DUCKING", "true")),
+            moods_dir=_env("MOODS_DIR", d.moods_dir),
             loudness_lufs=_float("LOUDNESS_LUFS", d.loudness_lufs),
             voice_enhance=_bool(_env("VOICE_ENHANCE", "true")),
             sound_effects=_bool(_env("SOUND_EFFECTS", "true")),

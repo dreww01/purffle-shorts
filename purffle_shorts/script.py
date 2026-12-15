@@ -132,6 +132,7 @@ class Scene:
     speaker: str = "A"
     emphasis: list[str] = field(default_factory=list)  # words of the narration highlighted on screen
     emoji: str = ""                                    # one emoji popped in above the captions
+    mood: str = ""                                     # music mood from this scene on (moods.MOODS); blank keeps the last
 
 
 @dataclass

@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import ffmpeg, sfx
+from . import moods as moods_mod
 from .config import Settings
 from .layouts import get_layout
 from .media import MediaItem
@@ -155,6 +156,17 @@ def pick_music(settings: Settings) -> Path | None:
         return random.choice(tracks)
     f = Path(settings.music_file)
     return f if settings.music_file and f.exists() else None
+
+
+def music_for(settings: Settings, moods: list[tuple[str, float]] | None, total: float, work: Path) -> Path | None:
+    """The music under the voice: the mood music when any scene names a mood (moods.py), otherwise a track
+    from MUSIC_DIR (or MUSIC_FILE). None when MUSIC_VOLUME is 0."""
+    if settings.music_volume <= 0:
+        return None
+    plan = moods_mod.runs(moods or [], total)
+    if plan:
+        return moods_mod.bed(settings, plan, total, work / "moods.wav")
+    return pick_music(settings)
 
 
 VOICE_CHAIN = ("highpass=f=75", "deesser=i=0.35", "acompressor=threshold=0.08:ratio=2.5:attack=8:release=140:makeup=1.6")
@@ -405,10 +417,12 @@ SEGMENT_SHARE = 0.3
 def render_video(settings: Settings, media: list[MediaItem], scene_durations: list[float], voice: Path,
                  total: float, plan: OverlayPlan, out: Path, work: Path, joins: list[bool] | None = None,
                  progress: Callable[[float], None] | None = None,
-                 effects: list[tuple[float, str]] | None = None, background: MediaItem | None = None) -> Path:
+                 effects: list[tuple[float, str]] | None = None, background: MediaItem | None = None,
+                 moods: list[tuple[str, float]] | None = None) -> Path:
     """``progress`` gets the fraction of the render that is done (0..1), several times a second.
     ``effects`` are (time, sound) pairs for the sound-effects track (see sfx.events_for). ``background``
-    (split layout): the footage fills the top half and this video plays under it for the whole Short."""
+    (split layout): the footage fills the top half and this video plays under it for the whole Short.
+    ``moods``: (mood, scene start) per scene; when any is named the music follows them (see music_for)."""
     T = settings.transition_seconds if settings.transition != "none" else 0.0
     lengths = segment_lengths(scene_durations, T, joins)
     report = progress or (lambda frac: None)
@@ -429,7 +443,7 @@ def render_video(settings: Settings, media: list[MediaItem], scene_durations: li
             report(SEGMENT_SHARE * done / len(futs))
         segments = [fu.result() for fu in futs]
         bg_seg = bg_fut.result() if bg_fut else None
-    music = pick_music(settings)
+    music = music_for(settings, moods, total, work)
     if music:
         log.info("Music: %s", music.name)
     fx = None
