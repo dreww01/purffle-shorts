@@ -1,10 +1,12 @@
+import pytest
+
 from purffle_shorts import media as M
 from purffle_shorts.config import Settings
 
 
 class R:
-    def __init__(self, data):
-        self.status_code, self._d, self.text = 200, data, ""
+    def __init__(self, data, status=200):
+        self.status_code, self._d, self.text = status, data, ""
 
     def json(self):
         return self._d
@@ -179,3 +181,76 @@ def test_ken_burns_is_a_gentle_centred_zoom_in(monkeypatch, tmp_path):
     for i in range(12):  # the old motion was picked at random, so try many times
         render.prepare_segment(MediaItem("openai-images", str(i), "image", "", path=img), 3.0, i, Settings(), tmp_path)
     assert all("1.08" in f and "1.16" not in f and "x='iw/2-(iw/zoom/2)'" in f for f in filters)
+
+
+class Flaky:
+    """Answers the images POST with the given status codes first, then a picture."""
+
+    def __init__(self, *codes):
+        self.codes, self.calls = list(codes), 0
+
+    def post(self, url, json=None, timeout=None, headers=None):
+        self.calls += 1
+        if self.codes:
+            return R({"error": {"message": "busy"}}, status=self.codes.pop(0))
+        return R({"data": [{"b64_json": "aGVsbG8="}]})
+
+
+def _no_sleep(monkeypatch):
+    waits = []
+    monkeypatch.setattr("purffle_shorts.utils.time.sleep", waits.append)
+    monkeypatch.setattr("purffle_shorts.utils.random.uniform", lambda a, b: 0)
+    return waits
+
+
+def test_a_rate_limited_picture_backs_off_and_retries_up_to_the_setting(monkeypatch, tmp_path):
+    waits = _no_sleep(monkeypatch)
+    sess = Flaky(429, 503, 429, 500)
+    monkeypatch.setattr(M, "http", lambda: sess)
+    v = M.Visuals(Settings(visual_sources=["openai-images"], image_api_key="k", image_retries=5,
+                           image_retry_seconds=30))
+    item = v.for_scene(0, "ward", "a ward", "zombies", 3.0, tmp_path)
+    assert item.kind == "image" and sess.calls == 5
+    assert waits == [30, 60, 120, 240]
+
+
+def test_picture_retries_stop_at_the_setting_and_a_refusal_is_never_retried(monkeypatch, tmp_path):
+    _no_sleep(monkeypatch)
+    sess = Flaky(429, 429, 429, 429, 429, 429)
+    monkeypatch.setattr(M, "http", lambda: sess)
+    s = Settings(visual_sources=["openai-images"], image_api_key="k", image_retries=5)
+    assert M.Visuals(s).for_scene(0, "ward", "a ward", "zombies", 3.0, tmp_path).kind == "generated"
+    assert sess.calls == 5
+    refused = Flaky(400)
+    monkeypatch.setattr(M, "http", lambda: refused)
+    M.Visuals(s).for_scene(0, "ward", "a ward", "zombies", 3.0, tmp_path)
+    assert refused.calls == 1
+
+
+def test_picture_retry_settings_come_from_env_and_keep_the_old_defaults(monkeypatch):
+    s = Settings.from_env()
+    assert (s.image_retries, s.image_retry_seconds, s.require_pictures) == (2, 2.0, False)
+    monkeypatch.setenv("IMAGE_RETRIES", "5")
+    monkeypatch.setenv("IMAGE_RETRY_SECONDS", "30")
+    monkeypatch.setenv("REQUIRE_PICTURES", "true")
+    s = Settings.from_env()
+    assert (s.image_retries, s.image_retry_seconds, s.require_pictures) == (5, 30.0, True)
+
+
+def test_require_pictures_fails_the_render_and_names_the_scenes_without_a_picture(monkeypatch, tmp_path):
+    _no_sleep(monkeypatch)
+
+    class Some:
+        def post(self, url, json=None, timeout=None, headers=None):
+            if "scene two" in json["prompt"]:
+                return R({"error": {"message": "busy"}}, status=503)
+            return R({"data": [{"b64_json": "aGVsbG8="}]})
+
+    monkeypatch.setattr(M, "http", lambda: Some())
+    jobs = [("a", "scene one", 3.0), ("b", "scene two", 3.0), ("c", "scene three", 3.0)]
+    s = Settings(visual_sources=["openai-images"], image_api_key="k", require_pictures=True)
+    with pytest.raises(M.MissingPictures, match=r"scene 2\b"):
+        M.Visuals(s).for_scenes(jobs, "zombies", tmp_path)
+    s.require_pictures = False
+    items = M.Visuals(s).for_scenes(jobs, "zombies", tmp_path)
+    assert [i.kind for i in items] == ["image", "generated", "image"]

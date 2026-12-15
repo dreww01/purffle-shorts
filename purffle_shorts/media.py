@@ -160,8 +160,13 @@ def pixabay_photos(query: str, key: str, orientation: str = "portrait") -> list[
 
 
 # ------------------------------------------------------------------------------------------ AI images
+class MissingPictures(RuntimeError):
+    """REQUIRE_PICTURES is on and at least one scene got no picture."""
+
+
 def openai_image(prompt: str, dest: Path, key: str, model: str, orientation: str = "portrait",
-                 base_url: str = "https://api.openai.com/v1", quality: str = "medium") -> Path:
+                 base_url: str = "https://api.openai.com/v1", quality: str = "medium",
+                 attempts: int = 2, base_delay: float = 2.0) -> Path:
     body = {"model": model, "prompt": prompt, "n": 1}
     if model.startswith("dall-e"):
         size = {"portrait": "1024x1792", "landscape": "1792x1024"}.get(orientation, "1024x1024")
@@ -181,7 +186,7 @@ def openai_image(prompt: str, dest: Path, key: str, model: str, orientation: str
             download(d["url"], dest)
         return dest
 
-    return with_retries(_do, attempts=2, label="OpenAI image")
+    return with_retries(_do, attempts=attempts, base_delay=base_delay, label="OpenAI image")
 
 
 _POLLINATIONS_LOCK = threading.Lock()
@@ -362,7 +367,7 @@ class Visuals:
             if source in ("openai-images", "ai", "dalle", "gpt-image") and s.image_api_key:
                 orientation = get_layout(s.layout).picture_orientation(s)
                 openai_image(full, dest, s.image_api_key, s.image_model, orientation, s.image_base_url,
-                             s.image_quality)
+                             s.image_quality, s.image_retries, s.image_retry_seconds)
             elif source == "pollinations":
                 pollinations_image(full, dest.with_suffix(".jpg"), s.width, s.height, s.pollinations_api_key)
                 dest = dest.with_suffix(".jpg")
@@ -427,4 +432,10 @@ class Visuals:
             for done, _ in enumerate(concurrent.futures.as_completed(futs), 1):
                 if progress:
                     progress(done / len(futs))
-            return [f.result() for f in futs]
+            items = [f.result() for f in futs]
+        missing = [i + 1 for i, item in enumerate(items) if item.kind == "generated"]
+        if missing and self.s.require_pictures:
+            raise MissingPictures("No picture for " + ", ".join(f"scene {n}" for n in missing)
+                                  + " (REQUIRE_PICTURES is on, so the render stops instead of using a plain"
+                                  " background). Run it again once the image API answers.")
+        return items

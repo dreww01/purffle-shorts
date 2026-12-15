@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import logging.handlers
 import os
+import re
 import shutil
 import sys
 import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import __version__
@@ -313,6 +316,56 @@ def cmd_auth(args, s: Settings) -> int:
     return 0
 
 
+def _duration(text: str) -> timedelta:
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([hm]?)\s*", text.lower())
+    if not m:
+        raise ValueError(f"--every: use a time like 2h or 90m, not {text!r}")
+    return timedelta(hours=float(m[1])) if m[2] == "h" else timedelta(minutes=float(m[1]))
+
+
+def cmd_schedule(args, s: Settings) -> int:
+    from . import zernio
+    folders = [Path(f).parent if Path(f).is_file() else Path(f) for f in args.folders]
+    titles = [re.sub(r"\s*#shorts\b", "", json.loads((f / "metadata.json").read_text()).get("title", ""))
+              if (f / "metadata.json").is_file() else f.name for f in folders]
+    if args.cancel:
+        if not s.zernio_api_key:
+            print("Set ZERNIO_API_KEY first.", file=sys.stderr)
+            return 2
+        recs = [zernio.cancel(s, f) for f in folders]
+        for r, title in zip(recs, titles):
+            print(f"{r.get('status', 'not sent'):9}  {title}  {r.get('cancel_error', '')}".rstrip())
+        return 1 if any(r.get("status") == "scheduled" for r in recs) else 0
+    if not args.start:
+        print("Give --start (or --cancel).", file=sys.stderr)
+        return 2
+    start = datetime.fromisoformat(args.start)
+    start = start if start.tzinfo else start.astimezone()  # a time without an offset is local time
+    problems = zernio.check(folders, args.min_seconds, args.max_seconds)
+    for f, why in problems.items():
+        print(f"not ready  {f.name}: {why}", file=sys.stderr)
+    if problems:
+        print("Nothing was scheduled: fix or re-render these first.", file=sys.stderr)
+        return 1
+    if args.dry_run:
+        for t, title in zip(zernio.times(start, len(folders), _duration(args.every)), titles):
+            print(f"{t:%Y-%m-%d %H:%M %z}  {title}")
+        return 0
+    if not s.zernio_api_key:
+        print("Set ZERNIO_API_KEY first.", file=sys.stderr)
+        return 2
+    results = zernio.schedule_all(s, folders, start, _duration(args.every), args.min_seconds, args.max_seconds)
+    for r, title in zip(results, titles):
+        detail = (f"post {r.get('id')}" if r["status"] in ("scheduled", "cancelled") else r.get("error", ""))
+        if r.get("cancel_error"):
+            detail += f", could not cancel: {r['cancel_error']}"
+        print(f"{r['status']:9}  {r['at'][:16].replace('T', ' ')}  {title}  ({detail})")
+    if all(r["status"] == "scheduled" and not r.get("cancel_error") for r in results):
+        return 0
+    print("Nothing of this day stays scheduled, except posts listed with 'could not cancel'.", file=sys.stderr)
+    return 1
+
+
 def cmd_history(args, s: Settings) -> int:
     from .history import History
     h = History(s.data_path / "history.db")
@@ -542,6 +595,18 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--env-file")
         sp.add_argument("-v", "--verbose", action="store_true")
         sp.set_defaults(func=func)
+
+    zs = sub.add_parser("schedule", help="schedule rendered videos as TikTok posts through Zernio")
+    zs.add_argument("folders", nargs="+", help="output folders of rendered videos, in posting order")
+    zs.add_argument("--start", help="first post time, e.g. 2026-12-16T12:00 (local) or with +01:00")
+    zs.add_argument("--every", default="2h", help="time between posts: 2h, 90m (default 2h)")
+    zs.add_argument("--min-seconds", type=float, default=90, help="shortest allowed video (default 90)")
+    zs.add_argument("--max-seconds", type=float, default=120, help="longest allowed video (default 120)")
+    zs.add_argument("--dry-run", action="store_true", help="check and show the plan, post nothing")
+    zs.add_argument("--cancel", action="store_true", help="delete these videos' scheduled posts")
+    zs.add_argument("--env-file")
+    zs.add_argument("-v", "--verbose", action="store_true")
+    zs.set_defaults(func=cmd_schedule)
 
     h = sub.add_parser("history", help="list videos made so far")
     h.add_argument("--limit", type=int, default=25)

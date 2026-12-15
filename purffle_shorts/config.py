@@ -141,6 +141,9 @@ class Settings:
     image_base_url: str = "https://api.openai.com/v1"
     image_api_key: str = ""
     image_quality: str = "medium"     # gpt-image quality: low|medium|high
+    image_retries: int = 2            # tries per AI picture; a busy or rate-limited API waits and asks again
+    image_retry_seconds: float = 2.0  # first wait between tries; each next wait doubles
+    require_pictures: bool = False    # true: a scene with no picture fails the render (no gradient stand-in)
     layout: str = "full"              # full|series (see layouts.py)
     series_title: str = ""            # filled per video by the series layout, not from .env
     series_part: int = 0
@@ -202,6 +205,8 @@ class Settings:
     upload_captions: bool = False     # also upload captions.srt as a caption track (400 quota units)
     publish_to: list[str] = field(default_factory=lambda: ["youtube"])  # youtube,tiktok,instagram,...
     upload_post_api_key: str = ""     # upload-post.com relay: TikTok, Instagram, Facebook, Threads, X, ...
+    zernio_api_key: str = ""          # zernio.com: schedules TikTok posts (see zernio.py)
+    zernio_account_id: str = ""       # the Zernio TikTok account (blank: the only one connected)
     upload_post_user: str = ""        # the Upload-Post profile the accounts are connected to
     tiktok_privacy: str = ""          # PUBLIC_TO_EVERYONE|MUTUAL_FOLLOW_FRIENDS|FOLLOWER_OF_CREATOR|SELF_ONLY
     instagram_user_id: str = ""       # official Instagram API (instead of the relay for Instagram)
@@ -328,6 +333,9 @@ class Settings:
             image_base_url=_env("IMAGE_BASE_URL", d.image_base_url),
             image_api_key=_env("IMAGE_API_KEY", "", "OPENAI_API_KEY"),
             image_quality=_env("IMAGE_QUALITY", d.image_quality).lower(),
+            image_retries=max(1, _int("IMAGE_RETRIES", d.image_retries)),
+            image_retry_seconds=max(0.0, _float("IMAGE_RETRY_SECONDS", d.image_retry_seconds)),
+            require_pictures=_bool(_env("REQUIRE_PICTURES", "false")),
             layout=_env("LAYOUT", d.layout).lower(),
             visual_style=_env("VISUAL_STYLE", d.visual_style),
             prefer_4k=_bool(_env("PREFER_4K", "false")),
@@ -380,6 +388,8 @@ class Settings:
             upload_captions=_bool(_env("UPLOAD_CAPTIONS", "false")),
             publish_to=[v.lower() for v in _list(_env("PUBLISH_TO", "youtube"))] or ["youtube"],
             upload_post_api_key=_env("UPLOAD_POST_API_KEY"),
+            zernio_api_key=_env("ZERNIO_API_KEY"),
+            zernio_account_id=_env("ZERNIO_ACCOUNT_ID"),
             upload_post_user=_env("UPLOAD_POST_USER"),
             tiktok_privacy=_env("TIKTOK_PRIVACY").upper(),
             instagram_user_id=_env("INSTAGRAM_USER_ID"),

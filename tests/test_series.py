@@ -55,7 +55,7 @@ def test_label_card_is_white_rounded_and_wraps(tmp_path):
 def test_series_pictures_are_landscape(monkeypatch, tmp_path):
     sizes = []
 
-    def fake(prompt, dest, key, model, orientation="portrait", base_url="", quality=""):
+    def fake(prompt, dest, key, model, orientation="portrait", *rest):
         sizes.append(orientation)
         dest.write_bytes(b"x")
         return dest
