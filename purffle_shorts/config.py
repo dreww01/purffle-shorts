@@ -138,6 +138,8 @@ class Settings:
     visual_sources: list[str] = field(default_factory=lambda: ["pexels", "pixabay"])
     media_dir: str = "media"
     image_model: str = "gpt-image-1"
+    image_base_url: str = "https://api.openai.com/v1"
+    image_api_key: str = ""
     visual_style: str = "cinematic, dramatic lighting, highly detailed, vertical composition"
     prefer_4k: bool = False
     background_video: str = ""        # a video file or folder (gameplay, satisfying clips) played under stories
@@ -314,6 +316,8 @@ class Settings:
             visual_sources=[v.lower() for v in _list(_env("VISUAL_SOURCES", "pexels,pixabay"))],
             media_dir=_env("MEDIA_DIR", d.media_dir),
             image_model=_env("IMAGE_MODEL", d.image_model),
+            image_base_url=_env("IMAGE_BASE_URL", d.image_base_url),
+            image_api_key=_env("IMAGE_API_KEY", "", "OPENAI_API_KEY"),
             visual_style=_env("VISUAL_STYLE", d.visual_style),
             prefer_4k=_bool(_env("PREFER_4K", "false")),
             background_video=_env("BACKGROUND_VIDEO"),

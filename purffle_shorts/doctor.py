@@ -54,7 +54,7 @@ def checks(s: Settings) -> list[dict]:
             add(None, "Visual source pollinations", "no key: anonymous use is limited to about one image every "
                 "few minutes, so most scenes fall back to gradients. Set POLLINATIONS_API_KEY")
             continue
-        need = {"pexels": s.pexels_api_key, "pixabay": s.pixabay_api_key, "openai-images": s.openai_api_key,
+        need = {"pexels": s.pexels_api_key, "pixabay": s.pixabay_api_key, "openai-images": s.image_api_key,
                 "pollinations": s.pollinations_api_key}.get(src, "n/a")
         usable += bool(need)
         add(True if need else None, f"Visual source {src}",

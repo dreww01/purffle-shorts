@@ -115,3 +115,45 @@ def test_claim_prefers_the_clip_that_shows_the_scene(monkeypatch):
     first = M.MediaItem("pexels", "3", "video", width=1080, height=1920, duration=10, rank=0, text="ocean waves")
     later = M.MediaItem("pexels", "4", "video", width=1080, height=1920, duration=10, rank=9, text="ocean waves")
     assert v._claim([later, first], 5, "ocean waves").key == "pexels:3"
+
+
+class P:
+    """Records one images POST and answers with a base64 picture."""
+
+    def __init__(self):
+        self.calls = []
+
+    def post(self, url, json=None, timeout=None, headers=None):
+        self.calls.append((url, json, headers))
+        return R({"data": [{"b64_json": "aGVsbG8="}]})
+
+
+def test_openai_image_goes_to_the_configured_base_url(monkeypatch, tmp_path):
+    sess = P()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    dest = M.openai_image("a trench", tmp_path / "a.png", "k1", "gemini-3.1-flash-image",
+                          base_url="https://proxy.example/v1/")
+    url, body, headers = sess.calls[0]
+    assert url == "https://proxy.example/v1/images/generations"
+    assert body["model"] == "gemini-3.1-flash-image" and headers["Authorization"] == "Bearer k1"
+    assert dest.read_bytes() == b"hello"
+
+
+def test_image_settings_default_to_openai(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
+    s = Settings.from_env()
+    assert s.image_base_url == "https://api.openai.com/v1" and s.image_api_key == "sk-openai"
+    monkeypatch.setenv("IMAGE_BASE_URL", "https://proxy.example/v1")
+    monkeypatch.setenv("IMAGE_API_KEY", "k-proxy")
+    s = Settings.from_env()
+    assert s.image_base_url == "https://proxy.example/v1" and s.image_api_key == "k-proxy"
+
+
+def test_ai_images_use_the_image_key_without_an_openai_key(monkeypatch, tmp_path):
+    sess = P()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    v = M.Visuals(Settings(visual_sources=["openai-images"], image_api_key="k-proxy",
+                           image_base_url="https://proxy.example/v1", image_model="gemini-3.1-flash-image"))
+    item = v.for_scene(0, "trench", "a trench", "war", 3.0, tmp_path)
+    assert item.kind == "image" and sess.calls[0][0] == "https://proxy.example/v1/images/generations"
+    assert sess.calls[0][2]["Authorization"] == "Bearer k-proxy"
