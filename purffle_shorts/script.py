@@ -150,6 +150,9 @@ class Script:
     score: int | None = None           # Script Doctor retention score (0-100) of this exact script
     review: list[str] = field(default_factory=list)  # what the Script Doctor found
     rubric: dict[str, int] = field(default_factory=dict)  # the sub-scores behind ``score`` (0-10 each)
+    series_title: str = ""             # LAYOUT=series: the title card text (the title if blank)
+    part: int = 0                      # LAYOUT=series: the Part label (none when 0)
+    sticker: str = ""                  # LAYOUT=series: this story's sticker ({MEDIA_DIR}/brand/sticker-<name>.png)
 
     @property
     def narration(self) -> str:
@@ -402,7 +405,17 @@ def normalize(data: dict, subject: str, style: str, language: str) -> Script:
         score=int(score) if isinstance(score, (int, float)) else None,
         review=[str(x) for x in data.get("review") or []][:8],
         rubric={k: int(v) for k, v in rubric.items() if k in RUBRIC and isinstance(v, (int, float))},
+        series_title=truncate_words(strip_emoji(str(data.get("series_title") or "")).strip(), 90),
+        part=_part(data.get("part")),
+        sticker=str(data.get("sticker") or "").strip(),
     )
+
+
+def _part(value) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 def word_count(text: str, language: str = "en") -> int:

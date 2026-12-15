@@ -140,6 +140,11 @@ class Settings:
     image_model: str = "gpt-image-1"
     image_base_url: str = "https://api.openai.com/v1"
     image_api_key: str = ""
+    image_quality: str = "medium"     # gpt-image quality: low|medium|high
+    layout: str = "full"              # full|series (see layouts.py)
+    series_title: str = ""            # filled per video by the series layout, not from .env
+    series_part: int = 0
+    caption_y: float = 0.0            # set by a layout: caption centre line (fraction of height); 0 = CAPTION_POSITION
     visual_style: str = "cinematic, dramatic lighting, highly detailed, vertical composition"
     prefer_4k: bool = False
     background_video: str = ""        # a video file or folder (gameplay, satisfying clips) played under stories
@@ -162,7 +167,11 @@ class Settings:
     progress_bar: bool = True
     hook_overlay: bool = True
     watermark: str = ""               # blank = channel name; "none" = off
+    watermark_image: str = ""         # a PNG (e.g. a sticker logo) drawn in place of the text watermark
+    watermark_y: int = 0              # set by a layout: top of the watermark (0 = default place)
+    watermark_width: int = 0          # set by a layout: sticker width in pixels (0 = 30% of the width)
     end_cta: str = "Follow for more!"
+    captions: bool = True             # false: no burned-in captions (the platform's own captions instead)
     caption_style: str = "bold"       # bold|boxed|neon|clean|karaoke|minimal
     caption_position: str = "center"  # upper|center|lower
     caption_font: str = ""
@@ -318,6 +327,8 @@ class Settings:
             image_model=_env("IMAGE_MODEL", d.image_model),
             image_base_url=_env("IMAGE_BASE_URL", d.image_base_url),
             image_api_key=_env("IMAGE_API_KEY", "", "OPENAI_API_KEY"),
+            image_quality=_env("IMAGE_QUALITY", d.image_quality).lower(),
+            layout=_env("LAYOUT", d.layout).lower(),
             visual_style=_env("VISUAL_STYLE", d.visual_style),
             prefer_4k=_bool(_env("PREFER_4K", "false")),
             background_video=_env("BACKGROUND_VIDEO"),
@@ -338,7 +349,9 @@ class Settings:
             progress_bar=_bool(_env("PROGRESS_BAR", "true")),
             hook_overlay=_bool(_env("HOOK_OVERLAY", "true")),
             watermark=_env("WATERMARK"),
+            watermark_image=_env("WATERMARK_IMAGE"),
             end_cta=os.getenv("END_CTA", d.end_cta).strip(),  # set END_CTA= (empty) to disable
+            captions=_bool(_env("CAPTIONS", "true")),
             caption_style=_env("CAPTION_STYLE", d.caption_style).lower(),
             caption_position=_env("CAPTION_POSITION", d.caption_position).lower(),
             caption_font=_env("CAPTION_FONT"),

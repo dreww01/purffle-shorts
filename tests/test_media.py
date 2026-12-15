@@ -157,3 +157,25 @@ def test_ai_images_use_the_image_key_without_an_openai_key(monkeypatch, tmp_path
     item = v.for_scene(0, "trench", "a trench", "war", 3.0, tmp_path)
     assert item.kind == "image" and sess.calls[0][0] == "https://proxy.example/v1/images/generations"
     assert sess.calls[0][2]["Authorization"] == "Bearer k-proxy"
+
+
+def test_image_quality_is_configurable(monkeypatch, tmp_path):
+    sess = P()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    M.openai_image("a trench", tmp_path / "a.png", "k", "gpt-image-2", quality="high")
+    assert sess.calls[0][1]["quality"] == "high"
+    assert Settings.from_env().image_quality == "medium"
+    monkeypatch.setenv("IMAGE_QUALITY", "high")
+    assert Settings.from_env().image_quality == "high"
+
+
+def test_ken_burns_is_a_gentle_centred_zoom_in(monkeypatch, tmp_path):
+    from purffle_shorts import render
+    from purffle_shorts.media import MediaItem
+    filters = []
+    monkeypatch.setattr(render.ffmpeg, "run", lambda args, label="": filters.append(args[args.index("-vf") + 1]))
+    img = tmp_path / "a.png"
+    img.write_bytes(b"x")
+    for i in range(12):  # the old motion was picked at random, so try many times
+        render.prepare_segment(MediaItem("openai-images", str(i), "image", "", path=img), 3.0, i, Settings(), tmp_path)
+    assert all("1.08" in f and "1.16" not in f and "x='iw/2-(iw/zoom/2)'" in f for f in filters)

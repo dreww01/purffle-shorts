@@ -19,6 +19,7 @@ from pathlib import Path
 from . import analytics, crosspost, ffmpeg, notify, seo, sfx, topics, tts, youtube
 from .config import Settings
 from .history import History, now_iso
+from .layouts import get_layout
 from .llm import LLM, LLMConfigError
 from .media import MediaItem, Visuals, background_item
 from .overlays import EMOJI_CREDIT, ChatMessage, build_overlays
@@ -385,6 +386,7 @@ class Studio:
         s = settings or self.s
         if script.language and script.language != s.language:
             s = replace(s, language=script.language, tts_voice="", tts_voice_b="")
+        s = get_layout(s.layout).settings_for(s, script)
 
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         name = f"{stamp}_{slugify(script.title)}" + (f"-{s.language}" if parent_id else "")

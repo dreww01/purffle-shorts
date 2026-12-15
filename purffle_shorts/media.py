@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .config import Settings
+from .layouts import get_layout
 from .utils import PermanentError, download, http, raise_for_status, redact, with_retries
 
 log = logging.getLogger("purffle")
@@ -160,14 +161,14 @@ def pixabay_photos(query: str, key: str, orientation: str = "portrait") -> list[
 
 # ------------------------------------------------------------------------------------------ AI images
 def openai_image(prompt: str, dest: Path, key: str, model: str, orientation: str = "portrait",
-                 base_url: str = "https://api.openai.com/v1") -> Path:
+                 base_url: str = "https://api.openai.com/v1", quality: str = "medium") -> Path:
     body = {"model": model, "prompt": prompt, "n": 1}
     if model.startswith("dall-e"):
         size = {"portrait": "1024x1792", "landscape": "1792x1024"}.get(orientation, "1024x1024")
         body.update(size=size, response_format="b64_json", quality="hd" if model == "dall-e-3" else "standard")
     else:
         size = {"portrait": "1024x1536", "landscape": "1536x1024"}.get(orientation, "1024x1024")
-        body.update(size=size, quality="medium")
+        body.update(size=size, quality=quality)
 
     def _do():
         r = http().post(f"{base_url.rstrip('/')}/images/generations", json=body, timeout=240,
@@ -359,7 +360,9 @@ class Visuals:
         dest = dest_dir / f"scene{idx:02d}_ai.png"
         try:
             if source in ("openai-images", "ai", "dalle", "gpt-image") and s.image_api_key:
-                openai_image(full, dest, s.image_api_key, s.image_model, s.orientation, s.image_base_url)
+                orientation = get_layout(s.layout).picture_orientation(s)
+                openai_image(full, dest, s.image_api_key, s.image_model, orientation, s.image_base_url,
+                             s.image_quality)
             elif source == "pollinations":
                 pollinations_image(full, dest.with_suffix(".jpg"), s.width, s.height, s.pollinations_api_key)
                 dest = dest.with_suffix(".jpg")

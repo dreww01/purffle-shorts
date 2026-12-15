@@ -186,6 +186,11 @@ POP_SCALES = (0.78, 1.07)
 CENTER_Y = {"upper": 0.30, "center": 0.56, "lower": 0.68}
 
 
+def caption_center(settings: Settings) -> float:
+    """Caption centre line as a fraction of the frame height: a layout's measured place, else CAPTION_POSITION."""
+    return settings.caption_y or CENTER_Y.get(settings.caption_position, CENTER_Y["center"])
+
+
 def _rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
     h = hex_color.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha
@@ -226,7 +231,7 @@ class PillowCaptions:
         self.font_path = str(font_path) if font_path else None
         self.W, self.H = settings.resolution
         self.band_h = int(self.H * 0.30) // 2 * 2
-        cy = CENTER_Y.get(settings.caption_position, CENTER_Y["center"])
+        cy = caption_center(settings)
         self.band_y = int(self.H * cy - self.band_h / 2)
         default = 0.098 if style.font == "anton" else 0.078
         self.base = settings.caption_fontsize or int(settings.unit * default)
@@ -457,6 +462,73 @@ def cta_png(settings: Settings, font_path: Path | None, text: str, dest: Path,
     return dest, int(settings.height * y_ratio)
 
 
+def series_label_png(settings: Settings, text: str, dest: Path, *, size_ratio: float, max_lines: int = 0,
+                     min_ratio: float = 0.04) -> Path:
+    """Black bold text on white rounded boxes, one box per line, the lines centred and touching (the story
+    series title card and its Part label). With ``max_lines`` the font shrinks (down to ``min_ratio``)
+    until the text fits in that many lines."""
+    path = ensure_font(font_key(settings.language, "sans"), settings.data_path)
+    max_w = int(settings.width * 0.86)
+    ratio = size_ratio
+    while True:
+        font = load_font(str(path) if path else None, int(settings.unit * ratio), weight=700)
+        pad_x, pad_y = int(font.size * 0.38), int(font.size * 0.16)
+        lines: list[str] = []
+        for word in text.split():
+            if lines and font.getlength(f"{lines[-1]} {word}") + 2 * pad_x <= max_w:
+                lines[-1] = f"{lines[-1]} {word}"
+            else:
+                lines.append(word)
+        if not max_lines or len(lines) <= max_lines or ratio <= min_ratio:
+            break
+        ratio = max(min_ratio, ratio - 0.004)
+    if max_lines and len(lines) > max_lines:  # still too long at the smallest size: cut the last line
+        lines = lines[:max_lines]
+        while lines[-1] and font.getlength(lines[-1] + "…") + 2 * pad_x > max_w:
+            lines[-1] = lines[-1].rsplit(" ", 1)[0] if " " in lines[-1] else lines[-1][:-1]
+        lines[-1] += "…"
+    ascent, descent = font.getmetrics()
+    line_h = ascent + descent + 2 * pad_y
+    widths = [min(max_w, int(font.getlength(line)) + 2 * pad_x) for line in lines]
+    W = max(widths)
+    img = Image.new("RGBA", (W, line_h * len(lines)), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    radius = int(font.size * 0.28)
+    for i, w in enumerate(widths):
+        x0, y0 = (W - w) // 2, i * line_h
+        draw.rounded_rectangle((x0, y0, x0 + w - 1, y0 + line_h - 1), radius=radius, fill=(255, 255, 255, 255))
+    for i, line in enumerate(lines):
+        draw.text((W // 2, i * line_h + pad_y + ascent), line, font=font, anchor="ms", fill=(0, 0, 0, 255))
+    img.save(dest)
+    return dest
+
+
+def sticker_width(settings: Settings) -> int:
+    return int(settings.width * 0.30)
+
+
+def sticker_size(settings: Settings) -> tuple[int, int] | None:
+    """(width, height) the WATERMARK_IMAGE is drawn at, or None when it is not set or not found."""
+    src = Path(settings.watermark_image).expanduser() if settings.watermark_image else None
+    if not src or not src.is_file():
+        return None
+    w, h = Image.open(src).size
+    width = settings.watermark_width or sticker_width(settings)
+    return width, max(1, round(h * width / w))
+
+
+def sticker_png(settings: Settings, dest: Path) -> tuple[Path, int] | None:
+    """The WATERMARK_IMAGE at the layout's width and place (default: 30% of the frame width, top centre).
+    None (and a warning) when the
+    file is missing, so the text watermark is used instead and the run goes on."""
+    size = sticker_size(settings)
+    if not size:
+        log.warning("WATERMARK_IMAGE %s not found; using the text watermark", settings.watermark_image)
+        return None
+    Image.open(Path(settings.watermark_image).expanduser()).convert("RGBA").resize(size, Image.LANCZOS).save(dest)
+    return dest, settings.watermark_y or int(settings.height * 0.045)
+
+
 def watermark_png(settings: Settings, font_path: Path | None, text: str, dest: Path) -> tuple[Path, int]:
     font = load_font(str(font_path) if font_path else None, int(settings.unit * 0.034))
     sw = 2
@@ -466,7 +538,7 @@ def watermark_png(settings: Settings, font_path: Path | None, text: str, dest: P
     ImageDraw.Draw(img).text((4 + sw, 4 + ascent), text, font=font, anchor="ls", fill=(255, 255, 255, 150),
                              stroke_width=sw, stroke_fill=(0, 0, 0, 110))
     img.save(dest)
-    return dest, int(settings.height * 0.045)
+    return dest, settings.watermark_y or int(settings.height * 0.045)
 
 
 # ------------------------------------------------------------------------------------------ libass
@@ -495,7 +567,7 @@ def write_ass(settings: Settings, style: CapStyle, family: str, chunks: list[Chu
     U = settings.unit
     size = settings.caption_fontsize or int(U * 0.085)
     outline = max(2, int(size * (style.stroke_ratio or 0.06)))
-    cy = int(H * CENTER_Y.get(settings.caption_position, CENTER_Y["center"]))
+    cy = int(H * caption_center(settings))
     joiner = "" if settings.language.split("-")[0] in NO_SPACE_LANGS else " "
     lines = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
@@ -917,7 +989,7 @@ def emoji_pops(settings: Settings, events: list[tuple[float, float, str]], total
     lines.append(f"file '{blank.name}'")
     playlist = out_dir / "emoji.ffconcat"
     playlist.write_text("\n".join(lines) + "\n")
-    cy = CENTER_Y.get(settings.caption_position, CENTER_Y["center"])
+    cy = caption_center(settings)
     y = int(settings.height * cy - settings.unit * 0.21 - canvas / 2)
     log.info("Emoji: %d", len(images))
     return playlist, (settings.width - canvas) // 2, max(0, y)
@@ -952,6 +1024,8 @@ def build_overlays(settings: Settings, chunks: list[Chunk], total: float, hook_t
     shown until ``card_until`` in place of the hook title (pass captions that start after it).
     emphasis: key words (see utils.emphasis_key) drawn in the style's emphasis colour, as are numbers.
     emoji: (start, end, emoji) shown above the captions. progress: fraction of caption images drawn (0..1)."""
+    if not settings.captions:
+        chunks, emoji = [], None
     emphasis = (set(emphasis or ()) if settings.caption_emphasis else None)
     emoji_plan = emoji_pops(settings, emoji, total, work / "emoji") if emoji and settings.caption_emoji else None
     style = CAPTION_STYLES.get(settings.caption_style, CAPTION_STYLES["bold"])
@@ -1001,7 +1075,10 @@ def build_overlays(settings: Settings, chunks: list[Chunk], total: float, hook_t
         plan.hook = hook_png(settings, ui_font, hook_text, work / "hook.png", y_ratio=hook_y,
                              max_lines=2 if chat else 3)
         plan.hook_until = hook_until
-    if settings.watermark_text:
+    sticker = sticker_png(settings, work / "watermark.png") if settings.watermark_image else None
+    if sticker:
+        plan.watermark = sticker
+    elif settings.watermark_text:
         plan.watermark = watermark_png(settings, ui_font, settings.watermark_text, work / "watermark.png")
     if cta_text:
         # Chat stories keep the conversation readable: the call-to-action takes the hook's place above it.

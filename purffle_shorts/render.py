@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import ffmpeg, sfx
 from .config import Settings
+from .layouts import get_layout
 from .media import MediaItem
 from .overlays import OverlayPlan
 
@@ -56,7 +57,10 @@ def _encode_args(settings: Settings, final: bool) -> list[str]:
             "-pix_fmt", "yuv420p", "-g", str(settings.fps * 2)]
 
 
-def prepare_segment(item: MediaItem, seconds: float, idx: int, settings: Settings, work: Path) -> Path:
+def prepare_segment(item: MediaItem, seconds: float, idx: int, settings: Settings, work: Path,
+                    assets: object = None, scene: int | None = None) -> Path:
+    """``assets``: what the layout drew once for the whole video (see layouts.Layout.prepare). ``scene``:
+    the scene this shot belongs to (see scene_numbers); the shot's own number when not given."""
     W, H, F = settings.width, settings.height, settings.fps
     out = work / f"seg{idx:02d}.mp4"
     seconds = max(seconds, 2.0 / F)
@@ -84,11 +88,15 @@ def prepare_segment(item: MediaItem, seconds: float, idx: int, settings: Setting
         return out
 
     if item.kind == "image" and item.path:
+        built = get_layout(settings.layout).segment(item.path, frames, settings, assets, out, enc, grade, idx,
+                                                    idx if scene is None else scene)
+        if built:
+            return built
         if settings.ken_burns:
-            z = random.choice(["in", "out", "pan"])
-            zoom = {"in": f"min(1+0.16*on/{frames},1.16)", "out": f"1.16-0.16*on/{frames}", "pan": "1.12"}[z]
-            x = "(iw-iw/zoom)*on/" + str(frames) if z == "pan" else "iw/2-(iw/zoom/2)"
-            y = "ih/2-(ih/zoom/2)"
+            # A slow zoom into the centre: the subject of an AI picture is usually in the middle, and a
+            # bigger zoom or a sideways pan crops it out of the 9:16 frame.
+            zoom = f"min(1+0.08*on/{frames},1.08)"
+            x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
             vf = (f"scale={2 * W}:{2 * H}:force_original_aspect_ratio=increase,crop={2 * W}:{2 * H},"
                   f"zoompan=z='{zoom}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={F},setsar=1{grade}")
             ffmpeg.run(["-i", str(item.path), "-vf", vf, *enc, "-frames:v", str(frames), str(out)],
@@ -110,6 +118,16 @@ def prepare_segment(item: MediaItem, seconds: float, idx: int, settings: Setting
     ffmpeg.run(["-f", "lavfi", "-i", src, "-vf", f"scale={W}:{H}:flags=bicubic,setsar=1,format=yuv420p", *enc,
                 "-frames:v", str(frames), str(out)], label=f"segment {idx} (generated)")
     return out
+
+
+def scene_numbers(count: int, joins: list[bool] | None) -> list[int]:
+    """The scene of each of ``count`` shots. ``joins[i]`` is True when shots i and i+1 are the same scene."""
+    numbers, scene = [], 0
+    for i in range(count):
+        numbers.append(scene)
+        if not (joins and i < len(joins) and joins[i]):
+            scene += 1
+    return numbers
 
 
 def segment_lengths(scene_durations: list[float], transition: float, joins: list[bool] | None = None) -> list[float]:
@@ -398,8 +416,11 @@ def render_video(settings: Settings, media: list[MediaItem], scene_durations: li
     if background is not None:
         top = replace(settings, resolution=split_sizes(settings)[0])
     workers = max(1, min(8, max(2, (os.cpu_count() or 4) // 3), len(media)))  # each ffmpeg is multithreaded
+    assets = get_layout(top.layout).prepare(top, work)
+    scenes = scene_numbers(len(media), joins)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(prepare_segment, m, L, i, top, work) for i, (m, L) in enumerate(zip(media, lengths))]
+        futs = [ex.submit(prepare_segment, m, L, i, top, work, assets, scenes[i])
+                for i, (m, L) in enumerate(zip(media, lengths))]
         bg_fut = None
         if background is not None:
             bottom = replace(settings, resolution=split_sizes(settings)[1])
