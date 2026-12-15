@@ -254,3 +254,180 @@ def test_require_pictures_fails_the_render_and_names_the_scenes_without_a_pictur
     s.require_pictures = False
     items = M.Visuals(s).for_scenes(jobs, "zombies", tmp_path)
     assert [i.kind for i in items] == ["image", "generated", "image"]
+
+
+class PE:
+    """Records every images POST (JSON or multipart) and answers with a base64 picture."""
+
+    def __init__(self):
+        self.calls = []
+
+    def post(self, url, **kw):
+        files = [(name, f[0], f[1].read()) for name, f in kw.get("files") or []]
+        self.calls.append((url, kw.get("json"), kw.get("data"), files))
+        return R({"data": [{"b64_json": "aGVsbG8="}]})
+
+
+def test_reference_pictures_go_to_the_edits_endpoint(monkeypatch, tmp_path):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    a, b = tmp_path / "danny.png", tmp_path / "bag.png"
+    a.write_bytes(b"A")
+    b.write_bytes(b"B")
+    dest = M.openai_image("danny at the desk", tmp_path / "s.png", "k", "gpt-image-2", "landscape",
+                          "https://proxy.example/v1", "high", refs=[a, b])
+    url, body, data, files = sess.calls[0]
+    assert url == "https://proxy.example/v1/images/edits" and body is None
+    assert data["model"] == "gpt-image-2" and data["prompt"] == "danny at the desk"
+    assert data["size"] == "1536x1024" and data["quality"] == "high"
+    assert [(n, c) for n, _, c in files] == [("image[]", b"A"), ("image[]", b"B")]
+    assert dest.read_bytes() == b"hello"
+
+
+def test_scenes_send_their_reference_pictures(monkeypatch, tmp_path):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    ref = tmp_path / "lou.png"
+    ref.write_bytes(b"L")
+    v = M.Visuals(Settings(visual_sources=["openai-images"], image_api_key="k", image_base_url="https://p/v1",
+                           image_model="gpt-image-2"))
+    items = v.for_scenes([("q", "lou at his desk", 3.0, [str(ref)]), ("q", "a street", 3.0, [])], "t", tmp_path)
+    assert all(i.kind == "image" for i in items)
+    urls = sorted(c[0] for c in sess.calls)
+    assert urls == ["https://p/v1/images/edits", "https://p/v1/images/generations"]
+
+
+def test_a_missing_reference_picture_leaves_the_scene_without_a_picture(monkeypatch, tmp_path):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    s = Settings(visual_sources=["openai-images"], image_api_key="k", require_pictures=True)
+    with pytest.raises(M.MissingPictures):
+        M.Visuals(s).for_scenes([("q", "p", 3.0, [str(tmp_path / "nope.png")])], "t", tmp_path)
+    assert sess.calls == []
+
+
+class BusyThenOk(PE):
+    """Answers with the given status codes first, then a picture."""
+
+    def __init__(self, *codes):
+        super().__init__()
+        self.codes = list(codes)
+
+    def post(self, url, **kw):
+        if self.codes:
+            files = [(name, f[0], f[1].read()) for name, f in kw.get("files") or []]
+            self.calls.append((url, kw.get("json"), kw.get("data"), files))
+            return R({}, status=self.codes.pop(0))
+        return super().post(url, **kw)
+
+
+def _refs(tmp_path):
+    a = tmp_path / "danny.png"
+    a.write_bytes(b"A")
+    return [a]
+
+
+def test_a_busy_edit_is_asked_again_with_the_same_pictures(monkeypatch, tmp_path):
+    sess = BusyThenOk(503, 429)
+    monkeypatch.setattr(M, "http", lambda: sess)
+    monkeypatch.setattr("purffle_shorts.utils.time.sleep", lambda s: None)
+    M.openai_image("p", tmp_path / "s.png", "k", "gpt-image-2", attempts=3, base_delay=0, refs=_refs(tmp_path))
+    assert len(sess.calls) == 3
+    assert all(files == [("image[]", "danny.png", b"A")] for _, _, _, files in sess.calls)  # never sent empty
+
+
+def test_a_refused_edit_is_not_asked_again(monkeypatch, tmp_path):
+    sess = BusyThenOk(400)
+    monkeypatch.setattr(M, "http", lambda: sess)
+    with pytest.raises(M.PermanentError):
+        M.openai_image("p", tmp_path / "s.png", "k", "gpt-image-2", attempts=3, base_delay=0,
+                       refs=_refs(tmp_path))
+    assert len(sess.calls) == 1 and not (tmp_path / "s.png").exists()
+
+
+def test_an_empty_reference_list_draws_from_words(monkeypatch, tmp_path):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    M.openai_image("p", tmp_path / "s.png", "k", "gpt-image-2", refs=[])
+    assert sess.calls[0][0].endswith("/images/generations") and sess.calls[0][1]["prompt"] == "p"
+
+
+def test_an_edit_answered_with_a_link_is_downloaded(monkeypatch, tmp_path):
+    class Linked(PE):
+        def post(self, url, **kw):
+            super().post(url, **kw)
+            return R({"data": [{"url": "https://cdn.example/x.png"}]})
+    got = []
+    monkeypatch.setattr(M, "http", lambda: Linked())
+    monkeypatch.setattr(M, "download", lambda url, dest, **k: got.append(url) or dest)
+    M.openai_image("p", tmp_path / "s.png", "k", "gpt-image-2", refs=_refs(tmp_path))
+    assert got == ["https://cdn.example/x.png"]
+
+
+def test_a_failed_reference_scene_does_not_stop_the_other_scenes(monkeypatch, tmp_path):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    ok = _refs(tmp_path)[0]
+    s = Settings(visual_sources=["openai-images"], image_api_key="k", require_pictures=False)
+    items = M.Visuals(s).for_scenes([("q", "a", 3.0, [str(tmp_path / "gone.png")]), ("q", "b", 3.0, [str(ok)])],
+                                    "t", tmp_path)
+    assert [i.kind for i in items] == ["generated", "image"]  # REQUIRE_PICTURES off: only that scene falls back
+
+
+def test_a_scene_can_keep_an_earlier_picture(monkeypatch, tmp_path):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    old = tmp_path / "old.png"
+    old.write_bytes(b"KEEP")
+    out = tmp_path / "media"
+    v = M.Visuals(Settings(visual_sources=["openai-images"], image_api_key="k", image_base_url="https://p/v1"))
+    items = v.for_scenes([("q", "a", 3.0, [], str(old)), ("q", "b", 3.0, [], "")], "t", out)
+    assert [i.kind for i in items] == ["image", "image"]
+    assert items[0].path.parent == out and items[0].path.read_bytes() == b"KEEP"  # a copy in this video's folder
+    assert len(sess.calls) == 1 and sess.calls[0][1]["prompt"].startswith("b")  # only the other scene is drawn
+
+
+def test_a_kept_picture_that_is_gone_is_drawn_again(monkeypatch, tmp_path, caplog):
+    sess = PE()
+    monkeypatch.setattr(M, "http", lambda: sess)
+    v = M.Visuals(Settings(visual_sources=["openai-images"], image_api_key="k", image_base_url="https://p/v1"))
+    with caplog.at_level("WARNING"):
+        [item] = v.for_scenes([("q", "a", 3.0, [], str(tmp_path / "gone.png"))], "t", tmp_path / "media")
+    assert item.kind == "image" and len(sess.calls) == 1 and "gone.png" in caplog.text
+
+
+def _peak_pictures_at_once(monkeypatch, tmp_path, settings, scenes=12):
+    import threading
+    import time
+    lock, now, peak = threading.Lock(), [0], [0]
+
+    def slow(self, i, *a, **k):
+        with lock:
+            now[0] += 1
+            peak[0] = max(peak[0], now[0])
+        time.sleep(0.05)
+        with lock:
+            now[0] -= 1
+        return M.MediaItem("openai-images", f"p{i}", "image", path=tmp_path / f"{i}.png")
+    monkeypatch.setattr(M.Visuals, "for_scene", slow)
+    M.Visuals(settings).for_scenes([("q", "p", 3.0)] * scenes, "t", tmp_path)
+    return peak[0]
+
+
+def test_ai_pictures_are_drawn_two_at_a_time_unless_image_workers_says_more(monkeypatch, tmp_path):
+    ai = Settings(visual_sources=["openai-images"], image_api_key="k")
+    assert _peak_pictures_at_once(monkeypatch, tmp_path, ai) == 2
+    assert _peak_pictures_at_once(monkeypatch, tmp_path, ai.with_overrides(image_workers=6)) == 6
+
+
+def test_stock_footage_is_still_fetched_six_at_a_time(monkeypatch, tmp_path):
+    stock = Settings(visual_sources=["pexels"], image_workers=1)
+    assert _peak_pictures_at_once(monkeypatch, tmp_path, stock) == 6
+
+
+def test_image_workers_comes_from_env_and_is_at_least_one(monkeypatch):
+    assert Settings.from_env().image_workers == 2
+    monkeypatch.setenv("IMAGE_WORKERS", "6")
+    assert Settings.from_env().image_workers == 6
+    monkeypatch.setenv("IMAGE_WORKERS", "0")
+    assert Settings.from_env().image_workers == 1

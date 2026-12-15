@@ -143,6 +143,7 @@ class Settings:
     image_quality: str = "medium"     # gpt-image quality: low|medium|high
     image_retries: int = 2            # tries per AI picture; a busy or rate-limited API waits and asks again
     image_retry_seconds: float = 2.0  # first wait between tries; each next wait doubles
+    image_workers: int = 2  # AI pictures drawn at the same time (stock footage is always fetched 6 at a time)
     require_pictures: bool = False    # true: a scene with no picture fails the render (no gradient stand-in)
     layout: str = "full"              # full|series (see layouts.py)
     series_title: str = ""            # filled per video by the series layout, not from .env
@@ -336,6 +337,7 @@ class Settings:
             image_quality=_env("IMAGE_QUALITY", d.image_quality).lower(),
             image_retries=max(1, _int("IMAGE_RETRIES", d.image_retries)),
             image_retry_seconds=max(0.0, _float("IMAGE_RETRY_SECONDS", d.image_retry_seconds)),
+            image_workers=max(1, _int("IMAGE_WORKERS", d.image_workers)),
             require_pictures=_bool(_env("REQUIRE_PICTURES", "false")),
             layout=_env("LAYOUT", d.layout).lower(),
             visual_style=_env("VISUAL_STYLE", d.visual_style),

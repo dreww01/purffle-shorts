@@ -9,6 +9,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import analytics, crosspost, ffmpeg, notify, seo, sfx, topics, tts, youtube
+from . import analytics, cast, crosspost, ffmpeg, notify, seo, sfx, topics, tts, youtube
 from .config import Settings
 from .history import History, now_iso
 from .layouts import get_layout
@@ -160,6 +161,34 @@ def final_description(script: Script, credits: set[str], settings: Settings, tex
     if settings.credit_line:
         parts.append(CREDIT_LINE)
     return "\n\n".join(p for p in parts if p)
+
+
+_NOT_IN_NAMES = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+_PART_DIR = re.compile(r"part-(\d+)(?:-(.+))?")
+
+
+def story_folder_name(title: str) -> str:
+    """A story's folder name: its series title without the characters a folder name cannot hold."""
+    name = re.sub(r"\s+", " ", _NOT_IN_NAMES.sub(" ", title)).strip(" .")
+    return name[:80].rstrip(" .") or "story"
+
+
+def part_folder(root: Path, script: Script, language: str = "") -> Path | None:
+    """Where a story part's files go: ``<root>/<series title>/parts/part-NN[-<language>]``. None for a
+    video that is not a story part (no part number or no series title): it keeps its dated folder."""
+    if not (script.part and script.series_title):
+        return None
+    return root / story_folder_name(script.series_title) / "parts" / (
+        f"part-{script.part:02d}" + (f"-{language}" if language else ""))
+
+
+def part_link(folder: Path) -> Path | None:
+    """The part's video on top of its story folder (``Part N.mp4``, ``Part N (<language>).mp4``), or None
+    when ``folder`` is not a part folder."""
+    m = _PART_DIR.fullmatch(folder.name)
+    if not m or folder.parent.name != "parts":
+        return None
+    return folder.parent.parent / (f"Part {int(m[1])}" + (f" ({m[2]})" if m[2] else "") + ".mp4")
 
 
 def _unique_folder(root: Path, name: str) -> Path:
@@ -388,9 +417,18 @@ class Studio:
             s = replace(s, language=script.language, tts_voice="", tts_voice_b="")
         s = get_layout(s.layout).settings_for(s, script)
 
+        # Before anything is made: the scenes' characters must be in the story's cast file (CastError if not),
+        # and any missing reference sheet is made now.
+        pictures = cast.apply(s, script)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         name = f"{stamp}_{slugify(script.title)}" + (f"-{s.language}" if parent_id else "")
-        folder = _unique_folder(s.out_path, name).resolve()  # absolute: history outlives cwd
+        final = part_folder(s.out_path.resolve(), script, s.language if parent_id else "")
+        if final is None:
+            folder = _unique_folder(s.out_path, name).resolve()  # absolute: history outlives cwd
+        else:  # a part made again is built beside the old one, which it replaces only once it is finished
+            new = final.with_name(final.name + "-new")
+            shutil.rmtree(new, ignore_errors=True)  # an earlier try that failed
+            folder = new if final.exists() else final
         state["folder"] = folder
         work = folder / "work"
         work.mkdir(parents=True, exist_ok=True)
@@ -424,8 +462,8 @@ class Studio:
                 # new camera move instead of asking for another one.
                 ai_first = bool(s.visual_sources) and s.visual_sources[0] in AI_SOURCES
                 wanted = [st for st in shots if st.part == 0 or not ai_first]
-                jobs = [(script.scenes[st.index].search_query, script.scenes[st.index].image_prompt,
-                         st.duration + T) for st in wanted]
+                jobs = [(script.scenes[st.index].search_query, pictures[st.index][0], st.duration + T,
+                         pictures[st.index][1], script.scenes[st.index].picture) for st in wanted]
                 # split layout: the footage fills the top half, so search for the shape of that half
                 visuals = Visuals(replace(s, resolution=split_sizes(s)[0]) if split else s,
                                   self.history.used_media())
@@ -507,6 +545,11 @@ class Studio:
                 "parent_id": parent_id, "created_at": now_iso(),
             }
             (folder / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+            if final is not None and folder != final:
+                shutil.rmtree(final)
+                folder.rename(final)
+                folder, work, video = final, final / "work", final / video.name
+                state["folder"] = folder
 
             rid = self.history.add_video(
                 subject=pick.subject, source=pick.source, topic=script.topic, style=script.style,
@@ -514,6 +557,13 @@ class Studio:
                 folder=str(folder), video_path=str(video), duration=info["duration"],
                 llm=meta["llm"], voice=meta["voice"], status="rendered", score=script.score, parent_id=parent_id)
             state["record_id"] = rid
+            link = part_link(folder)
+            if link is not None:
+                try:  # a second name for the same file: no extra disk space
+                    link.unlink(missing_ok=True)
+                    os.link(video, link)
+                except OSError as e:
+                    log.warning("Could not put %s on top of the story folder: %s", link.name, e)
             if not media_map:
                 self.history.mark_media([m.key for m in media if m.source not in REUSABLE_SOURCES])
             if pick.key and not parent_id:
@@ -707,6 +757,9 @@ class Studio:
         folder = Path(rec["folder"]) if rec.get("folder") else None
         if folder and folder.is_dir() and folder.resolve().is_relative_to(self.s.out_path.resolve()):
             shutil.rmtree(folder, ignore_errors=True)
+            link = part_link(folder)
+            if link is not None:
+                link.unlink(missing_ok=True)
         self.history.delete_video(rid)
         return True
 

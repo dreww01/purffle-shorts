@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import io
 import logging
 import random
 import re
+import shutil
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -166,7 +168,10 @@ class MissingPictures(RuntimeError):
 
 def openai_image(prompt: str, dest: Path, key: str, model: str, orientation: str = "portrait",
                  base_url: str = "https://api.openai.com/v1", quality: str = "medium",
-                 attempts: int = 2, base_delay: float = 2.0) -> Path:
+                 attempts: int = 2, base_delay: float = 2.0, refs: list[Path] | None = None) -> Path:
+    """``refs``: pictures the model copies looks from (characters, props). With any, the request goes to
+    /images/edits with each picture as ``image[]``; a missing picture raises before anything is sent."""
+    pictures = [(Path(r).name, Path(r).read_bytes()) for r in refs or []]
     body = {"model": model, "prompt": prompt, "n": 1}
     if model.startswith("dall-e"):
         size = {"portrait": "1024x1792", "landscape": "1792x1024"}.get(orientation, "1024x1024")
@@ -176,8 +181,13 @@ def openai_image(prompt: str, dest: Path, key: str, model: str, orientation: str
         body.update(size=size, quality=quality)
 
     def _do():
-        r = http().post(f"{base_url.rstrip('/')}/images/generations", json=body, timeout=240,
-                        headers={"Authorization": f"Bearer {key}"})
+        headers = {"Authorization": f"Bearer {key}"}
+        if pictures:
+            files = [("image[]", (name, io.BytesIO(data), "image/png")) for name, data in pictures]
+            r = http().post(f"{base_url.rstrip('/')}/images/edits", timeout=300, headers=headers, files=files,
+                            data={k: str(v) for k, v in body.items()})
+        else:
+            r = http().post(f"{base_url.rstrip('/')}/images/generations", json=body, timeout=240, headers=headers)
         raise_for_status(r, "OpenAI image")
         d = r.json()["data"][0]
         if d.get("b64_json"):
@@ -359,7 +369,8 @@ class Visuals:
         item.path = download(item.url, dest_dir / f"scene{idx:02d}_{item.source}_{item.id}{ext}")
         return item
 
-    def _ai(self, source: str, prompt: str, dest_dir: Path, idx: int) -> MediaItem | None:
+    def _ai(self, source: str, prompt: str, dest_dir: Path, idx: int,
+            refs: list[str] | None = None) -> MediaItem | None:
         s = self.s
         full = f"{prompt}. {s.visual_style}. No text, no letters, no watermark."
         dest = dest_dir / f"scene{idx:02d}_ai.png"
@@ -367,7 +378,8 @@ class Visuals:
             if source in ("openai-images", "ai", "dalle", "gpt-image") and s.image_api_key:
                 orientation = get_layout(s.layout).picture_orientation(s)
                 openai_image(full, dest, s.image_api_key, s.image_model, orientation, s.image_base_url,
-                             s.image_quality, s.image_retries, s.image_retry_seconds)
+                             s.image_quality, s.image_retries, s.image_retry_seconds,
+                             [Path(r) for r in refs or []])
             elif source == "pollinations":
                 pollinations_image(full, dest.with_suffix(".jpg"), s.width, s.height, s.pollinations_api_key)
                 dest = dest.with_suffix(".jpg")
@@ -390,7 +402,17 @@ class Visuals:
         log.info("Scene %d: %s image", idx + 1, source)
         return MediaItem(source, dest.name, "image", path=dest, width=s.width, height=s.height, query=prompt)
 
-    def for_scene(self, idx: int, query: str, image_prompt: str, topic: str, need: float, dest_dir: Path) -> MediaItem:
+    def for_scene(self, idx: int, query: str, image_prompt: str, topic: str, need: float, dest_dir: Path,
+                  refs: list[str] | None = None, picture: str = "") -> MediaItem:
+        if picture:  # a picture kept from an earlier render: copied in, nothing is drawn
+            src = Path(picture)
+            if src.is_file():
+                dest = dest_dir / f"scene{idx:02d}_kept{src.suffix.lower() or '.png'}"
+                shutil.copyfile(src, dest)
+                log.info("Scene %d: kept picture %s", idx + 1, src)
+                return MediaItem("kept", dest.name, "image", path=dest, width=self.s.width, height=self.s.height,
+                                 query=image_prompt)
+            log.warning("Scene %d: kept picture %s is gone, drawing a new one", idx + 1, src)
         queries = []
         for q in (query, simplify_query(query), simplify_query(topic), topic):
             q = (q or "").strip()
@@ -398,7 +420,7 @@ class Visuals:
                 queries.append(q)
         for source in list(self.sources):
             if source in ("openai-images", "ai", "dalle", "gpt-image", "pollinations"):
-                item = self._ai(source, image_prompt or query, dest_dir, idx)
+                item = self._ai(source, image_prompt or query, dest_dir, idx, refs)
                 if item:
                     return item
                 continue
@@ -421,14 +443,16 @@ class Visuals:
         log.info("Scene %d: no footage found for %r — using an animated background", idx + 1, query)
         return MediaItem("generated", f"gradient-{idx}", "generated", query=query)
 
-    def for_scenes(self, jobs: list[tuple[str, str, float]], topic: str, dest_dir: Path,
+    def for_scenes(self, jobs: list[tuple], topic: str, dest_dir: Path,
                    progress=None) -> list[MediaItem]:
-        """jobs: [(search_query, image_prompt, seconds_needed)] -> one MediaItem per scene. ``progress`` gets
-        the fraction of scenes that have their footage."""
+        """jobs: [(search_query, image_prompt, seconds_needed[, reference pictures[, kept picture]])] -> one
+        MediaItem per scene. ``progress`` gets the fraction of scenes that have their footage."""
         dest_dir.mkdir(parents=True, exist_ok=True)
-        workers = 2 if any(s in ("openai-images", "ai", "pollinations") for s in self.sources) else 6
+        ai = any(s in ("openai-images", "ai", "pollinations") for s in self.sources)
+        workers = self.s.image_workers if ai else 6
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(self.for_scene, i, q, p, topic, need, dest_dir) for i, (q, p, need) in enumerate(jobs)]
+            futs = [ex.submit(self.for_scene, i, job[0], job[1], topic, job[2], dest_dir, *job[3:5])
+                    for i, job in enumerate(jobs)]
             for done, _ in enumerate(concurrent.futures.as_completed(futs), 1):
                 if progress:
                     progress(done / len(futs))

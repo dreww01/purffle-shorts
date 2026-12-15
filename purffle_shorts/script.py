@@ -133,6 +133,10 @@ class Scene:
     emphasis: list[str] = field(default_factory=list)  # words of the narration highlighted on screen
     emoji: str = ""                                    # one emoji popped in above the captions
     mood: str = ""                                     # music mood from this scene on (moods.MOODS); blank keeps the last
+    refs: list[str] = field(default_factory=list)      # pictures the image model copies looks from (AI images)
+    characters: list[str] = field(default_factory=list)  # cast file ids in this scene (cast.py sets prompt and refs)
+    picture: str = ""                                  # a picture kept from an earlier render (drawn again if gone)
+    states: dict[str, str] = field(default_factory=dict)  # cast id -> its state from this scene on (cast.py)
 
 
 @dataclass
@@ -154,6 +158,7 @@ class Script:
     series_title: str = ""             # LAYOUT=series: the title card text (the title if blank)
     part: int = 0                      # LAYOUT=series: the Part label (none when 0)
     sticker: str = ""                  # LAYOUT=series: this story's sticker ({MEDIA_DIR}/brand/sticker-<name>.png)
+    cast_file: str = ""                # the story's cast file (cast.py); scenes then name their characters
 
     @property
     def narration(self) -> str:
@@ -338,7 +343,12 @@ def normalize(data: dict, subject: str, style: str, language: str) -> Script:
         scenes.append(Scene(narration=narration, search_query=truncate_words(query, 60),
                             image_prompt=str(s.get("image_prompt") or query).strip(),
                             speaker=_speaker(s.get("speaker")) if multi else "A",
-                            emphasis=_emphasis(s.get("emphasis"), narration), emoji=one_emoji(s.get("emoji"))))
+                            emphasis=_emphasis(s.get("emphasis"), narration), emoji=one_emoji(s.get("emoji")),
+                            mood=str(s.get("mood") or "").strip().lower(),
+                            refs=[str(r) for r in s.get("refs") or [] if str(r).strip()],
+                            characters=[str(c).strip() for c in s.get("characters") or [] if str(c).strip()],
+                            picture=str(s.get("picture") or "").strip(),
+                            states=_states(s.get("states"))))
     if not scenes:
         raise ValueError("script has no narration")
     limit = 20 if style == "chat" else 12
@@ -349,6 +359,10 @@ def normalize(data: dict, subject: str, style: str, language: str) -> Script:
         i = min(pairs, key=lambda k: len(scenes[k].narration) + len(scenes[k + 1].narration))
         a, b = scenes[i], scenes.pop(i + 1)
         a.narration = f"{a.narration} {b.narration}"
+        a.mood = a.mood or b.mood  # a mood named on either half still starts here
+        a.refs = a.refs + [r for r in b.refs if r not in a.refs]
+        a.characters = a.characters + [c for c in b.characters if c not in a.characters]
+        a.states = {**a.states, **b.states}  # the later scene's change wins
 
     title = re.sub(r"#\w+", "", strip_emoji(str(data.get("title") or subject)))
     title = re.sub(r"[<>\"“”]", "", title).strip(" '-:")
@@ -409,7 +423,14 @@ def normalize(data: dict, subject: str, style: str, language: str) -> Script:
         series_title=truncate_words(strip_emoji(str(data.get("series_title") or "")).strip(), 90),
         part=_part(data.get("part")),
         sticker=str(data.get("sticker") or "").strip(),
+        cast_file=str(data.get("cast_file") or "").strip(),
     )
+
+
+def _states(value) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(k).strip(): str(v).strip().rstrip(".").strip() for k, v in value.items() if str(k).strip() and str(v).strip()}
 
 
 def _part(value) -> int:

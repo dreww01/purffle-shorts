@@ -1,4 +1,6 @@
 """Story series layout: a 3:2 picture over a blurred copy of itself, a title card and a Part label."""
+import json
+
 from PIL import Image
 
 from purffle_shorts import media as M
@@ -6,7 +8,7 @@ from purffle_shorts import overlays, render
 from purffle_shorts.config import Settings
 from purffle_shorts.layouts import LAYOUTS, SeriesPlan, get_layout
 from purffle_shorts.media import MediaItem
-from purffle_shorts.script import Script
+from purffle_shorts.script import Script, load_script
 
 
 def _script(**kw):
@@ -295,3 +297,11 @@ def test_story_picks_its_sticker_by_name(tmp_path, monkeypatch, caplog):
     script = _script(series_title="S", part=1, sticker="nope")  # missing: logged, the .env sticker stays
     assert get_layout("series").settings_for(base, script).watermark_image == "env.png"
     assert "sticker" in caplog.text
+
+
+def test_a_script_file_keeps_its_reference_pictures(settings, tmp_path):
+    f = tmp_path / "part.json"
+    f.write_text(json.dumps({"title": "T", "style": "story", "scenes": [
+        {"narration": "First scene words here.", "refs": ["media/refs/a.png", "media/refs/b.png"]},
+        {"narration": "Second scene words here."}]}))
+    assert [sc.refs for sc in load_script(f, settings).scenes] == [["media/refs/a.png", "media/refs/b.png"], []]
