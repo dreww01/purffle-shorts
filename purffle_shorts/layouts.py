@@ -222,7 +222,19 @@ class SeriesLayout(Layout):
         (title, part, mark), plan = assets
         ph = picture_height(s)
         zoom = f"min(1+0.06*on/{frames},1.06)"
-        graph = (f"[0:v]scale={2 * W}:{2 * ph}:force_original_aspect_ratio=increase,crop={2 * W}:{2 * ph},"
+        try:
+            with Image.open(image) as im:
+                narrow = im.width * ph < W * im.height  # narrower than the band: cropping would cut off the top
+        except OSError:  # not a picture PIL reads: crop as before, and ffmpeg reports the real problem
+            narrow = False
+        if narrow:  # shown whole and centred, over a blurred copy of itself that fills the band
+            fill = (f"[0:v]split[p0][p1];[p0]scale={2 * W}:{2 * ph}:force_original_aspect_ratio=increase,"
+                    f"crop={2 * W}:{2 * ph},gblur=sigma=30,eq=brightness=-0.16[pb];"
+                    f"[p1]scale={2 * W}:{2 * ph}:force_original_aspect_ratio=decrease[pf];"
+                    f"[pb][pf]overlay=(W-w)/2:(H-h)/2,")
+        else:
+            fill = f"[0:v]scale={2 * W}:{2 * ph}:force_original_aspect_ratio=increase,crop={2 * W}:{2 * ph},"
+        graph = (f"{fill}"
                  f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={W}x{ph}:fps={F},"
                  f"setsar=1{grade}[pic];"
                  f"[1:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},gblur=sigma=38,"

@@ -3,12 +3,14 @@ import json
 
 from PIL import Image
 
+from purffle_shorts import layouts, overlays, render
 from purffle_shorts import media as M
-from purffle_shorts import overlays, render
 from purffle_shorts.config import Settings
 from purffle_shorts.layouts import LAYOUTS, SeriesPlan, get_layout
 from purffle_shorts.media import MediaItem
 from purffle_shorts.script import Script, load_script
+
+from .conftest import needs_ffmpeg
 
 
 def _script(**kw):
@@ -305,3 +307,57 @@ def test_a_script_file_keeps_its_reference_pictures(settings, tmp_path):
         {"narration": "First scene words here.", "refs": ["media/refs/a.png", "media/refs/b.png"]},
         {"narration": "Second scene words here."}]}))
     assert [sc.refs for sc in load_script(f, settings).scenes] == [["media/refs/a.png", "media/refs/b.png"], []]
+
+
+def _band_frame(tmp_path, size, top=(220, 30, 30), rest=(30, 60, 220), sides=None):
+    """Render one series scene of a picture whose top fifth is ``top`` (where a head would be) and return
+    the picture band of its first frame."""
+    from PIL import Image as PImage
+    s = Settings(layout="series", series_title="S", series_part=0, resolution=(360, 640), fps=12)
+    img = tmp_path / f"pic{size[0]}x{size[1]}.png"
+    pic = PImage.new("RGB", size, rest)
+    pic.paste(top, (0, 0, size[0], size[1] // 5))
+    if sides:  # thin strips at the far left and right, which only a crop removes
+        strip = size[0] // 25
+        pic.paste(sides, (0, 0, strip, size[1]))
+        pic.paste(sides, (size[0] - strip, 0, size[0], size[1]))
+    pic.save(img)
+    title = tmp_path / "title.png"
+    PImage.new("RGBA", (10, 10), (0, 0, 0, 0)).save(title)
+    plan = SeriesPlan(20, 200, 500, 560, [])
+    out = render.prepare_segment(MediaItem("openai-images", "1", "image", "", path=img), 1.0, 0, s, tmp_path,
+                                 ((title, None, None), plan))
+    frame = tmp_path / f"frame{size[0]}.png"
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-frames:v", "1", str(frame)], check=True)
+    ph = layouts.picture_height(s)
+    return PImage.open(frame).convert("RGB").crop((0, 200, 360, 200 + ph))
+
+
+def _reddish(px):
+    return px[0] > 120 and px[2] < 110
+
+
+@needs_ffmpeg
+def test_a_tall_picture_is_shown_whole_so_no_head_is_cut_off(tmp_path):
+    band = _band_frame(tmp_path, (1024, 1536))
+    w, h = band.size
+    assert _reddish(band.getpixel((w // 2, int(h * 0.08))))  # the top of the picture is still on screen
+
+
+@needs_ffmpeg
+def test_a_wide_picture_still_fills_the_band_edge_to_edge(tmp_path):
+    band = _band_frame(tmp_path, (1536, 1024), top=(30, 60, 220))
+    w, h = band.size
+    for x in (2, w - 3):  # no blurred side bars: the picture itself reaches both edges
+        r, g, b = band.getpixel((x, h // 2))
+        assert b > 150 and r < 90, (x, (r, g, b))
+
+
+@needs_ffmpeg
+def test_a_wider_than_band_picture_is_cropped_at_the_sides_as_before(tmp_path):
+    band = _band_frame(tmp_path, (1672, 941), top=(30, 60, 220), sides=(30, 220, 30))
+    w, h = band.size
+    for x in (2, w - 3):  # the green strips at the picture's far edges are cropped away, as before
+        r, g, b = band.getpixel((x, h // 2))
+        assert b > 150 and g < 120, (x, (r, g, b))

@@ -7,6 +7,22 @@ The orchestrator (Claude, Claude headless on the server, or Codex) does the crea
 the story, the script files, checking the frames. The tool's code does the mechanics: voice, pictures,
 render, scheduling, retries. Do not add code for something a rule below already covers.
 
+## The steps, in order
+
+Do them in this order, one at a time. Each step names the section with its rules.
+
+| # | Step | Section |
+|---|------|---------|
+| 1 | Write the whole arc first: one line per part (what happens, the cliffhanger), the cast, and where each big twist is set up. Save it as `media/stories/<story>/arc.md`. Every script follows it; read it again before writing each part. | 2 |
+| 2 | Choose the series title from the finished arc. | 2, row 14 |
+| 3 | Write the cast file with every character and prop the arc needs. Add a later character before the script that first needs it. | 3 |
+| 4 | Write every part's script before rendering any. Then check each one against every row of sections 2 to 5 before rendering: 300 to 340 narration words, 12 scenes, 2 to 4 moods, a stage direction for every scene with two or more characters, every indoor scene naming its place (section 3, row 12), and from Part 6 on the hidden "it gets worse" in one scene. | 2 to 5 |
+| 5 | Build the continuity chart before any picture is drawn (section 3, rows 14 to 17), with the `ad-storyboard` skill in audit mode: first the continuity lock (what never changes), then the carry (each scene's place, floor or room number, who is in it, and the state of every prop that can change), then walk every seam (scene N to scene N+1, last scene of a part to the first of the next) and fix each break in the cast and scripts. Save it as `media/stories/<story>/continuity-chart.md`. | 3 |
+| 6 | Render the first part that uses new cast entries on its own. The tool stops in under a second on a wrong name and makes the missing sheets. Look at the new sheets and that part's frames before going on. | 3, 6, 7 |
+| 7 | Render the rest one part at a time, in order. Write down each part's render time and video length. | 6 |
+| 8 | Check every part (one frame per scene) against the continuity chart. Fix with kept pictures, never by drawing the whole part again. | 7, 8 |
+| 9 | Schedule only after a go-ahead. | 9 |
+
 ## 1. The channel
 
 | # | Rule |
@@ -47,12 +63,19 @@ links it to every picture, so a character is always drawn from the same words an
 | 2 | Each `look` describes one thing only, in one or two sentences: its look, clothes or colours, one fixed detail, and for a prop its size compared to a person ("the size of a lunchbox, carried in one hand"). Never name another entry inside a look: a bag that also describes the case puts the case in every bag scene. Two things that come apart (a bag and what is in it) are two entries. | orchestrator |
 | 3 | A prop that changes (open, carried, dropped) gets a `state` in the cast file: where and how it starts, for example "zipped shut on Danny's back". A person who carries a prop names it in `"with"`. | orchestrator |
 | 4 | Reference sheets: one picture per entry in `media/stories/<story>/sheets/<id>.png`. A missing one is made at the start of the next render, drawn in the style of the first sheet. Each render with a cast file marks its story's sheets as used, then deletes any story's sheet not used for 7 days (only `sheets/*.png`, never the cast file or kept pictures). A story paused for more than 7 days while other stories render gets new sheets when it renders again, so finish a story within that time or check the new sheets (row 5). | the tool |
-| 5 | Look at the new sheets once (section 7). A sheet that is wrong: delete the PNG, sharpen that `look`, render again. | orchestrator |
+| 5 | Look at the new sheets once (section 7). A sheet is wrong when it differs from its look, and also when it shows something its look does not name (a bag on the hero's back): that thing then turns up in pictures where it should not be. A sheet that is wrong: delete the PNG, sharpen that `look`, render again. | orchestrator |
 | 6 | In every script, each scene lists only who and what can be seen in it (`"characters": ["danny", "bag"]`), and its `image_prompt` says only what happens. Never write a look or a state into a prompt. A prop inside a bag is not listed. | orchestrator |
 | 7 | When the story changes a prop, that scene says so once in `"states"`. The tool carries every state into the later scenes until a scene changes it again, and writes it into each prompt. | orchestrator |
 | 8 | Write a state as what the picture shows, using the prop's own features from its sheet: which way its lid, label, handle or opening faces. Not "on its side", but "tipped over onto its side: the lid with the red sticker faces sideways, the handle points sideways along the floor, the latches still face us". A vague state loses to the sheet, and the model draws the sheet's pose. | orchestrator |
 | 9 | A scene with two or more characters is written like a stage direction. For each one: where they stand in the picture (left, right, front, back), which way they face, what they are doing (hands, face, body) and what they hold. For example "Big Lou on the right behind the desk, leaning forward, laughing and pointing at Danny; Danny on the left facing him, rubbing the back of his neck". The clearest description wins: never leave the model to guess who is where. | orchestrator |
 | 10 | New character later in the story: add an entry to the cast file before the script that needs it. Never change a look once its sheet exists. | orchestrator |
+| 11 | Two props that must look the same (a second case like the first): give the new entry the same look, starting with its own name ("The second steel case is ..."), and copy the first sheet to the new id (`cp sheets/case.png sheets/case2.png`) instead of letting the tool draw a new one. | orchestrator |
+| 12 | Places stay the same too. Every place that comes back in more than one scene (a stairwell, a lab, a lobby) gets a look-only entry: `"kind": "place"`, `"sheet": false`, and a look that says what closes it in, its walls and its light. An indoor place with no windows ends with "No windows, no sky.", or the model paints an evening sky behind it. Each scene lists its place in `"characters"`, like a person: `["danny", "mask", "shaft"]`. | orchestrator |
+| 13 | A scene with nobody in it says so ("nobody in sight on the empty street"), or the model adds people who are not in the story. | orchestrator |
+| 14 | The orchestrator decides what must stay consistent, never the image model: anything a viewer can count, read or follow from scene to scene. Numbers (floors, times, gauge readings), signs, what each character wears and carries, damage (a broken window, a cracked door), and the condition of every prop that changes (a platform level or tilted, a case sealed or leaking). Each one goes in the continuity chart with its value in every scene it shows in. Whatever the chart leaves out, the model guesses, and a guess changes from one picture to the next. | orchestrator |
+| 15 | A number or sign in a picture is written in that scene's prompt, taken from the narration ("The only number painted anywhere in the picture is a big 60 on the concrete wall"), or the prompt says there is none ("There are no floor numbers or other numbers painted anywhere in the picture"). A place's look never asks for numbers or writing on its own ("big painted floor numbers on the walls" makes the model invent a different one in every picture). | orchestrator |
+| 16 | A change that lasts is a state, set in the scene where it happens, never written only in that scene's prompt: the cast carries it into every later scene of the part. Set the states again in Scene 1 of each part, because states start from the cast file in every part. A character who loses something on screen (Danny drops his bag) gets a state that says what he is not wearing ("wearing no backpack and carrying no bag"). Never name the lost thing in that state: naming an object makes the model draw it. | orchestrator |
+| 17 | A flashback scene sets the old state for that scene only ("in a memory from earlier that evening, his big orange courier bag still on his back"), and the next scene sets the present state back. A look never describes a change that comes later in the story (a case "with mist curling off it" looks like it is already leaking): put that change in the state of the scene where it happens. | orchestrator |
 
 The base look for everyone: a stick figure with a big round white head, two black dot eyes, thin black stick
 arms and legs. Zombies: round grey-green heads, milky eyes, torn clothes.
@@ -131,10 +154,12 @@ python -m purffle_shorts make --script media/scripts/<story>-part1.json --no-upl
 | # | Check | How |
 |---|-------|-----|
 | 1 | Length 90 to 120 seconds, a picture in every scene | `schedule --dry-run` checks both (section 9) |
-| 2 | The characters and props look like their sheets, and each prop is where its scene says | look at one frame per scene |
-| 3 | No text in a picture except the hidden "it gets worse" | look at the frames |
+| 2 | The characters and props look like their sheets, and each prop is where and how its scene says in the continuity chart | look at one frame per scene, side by side with the chart |
+| 3 | No text in a picture except the hidden "it gets worse" and the numbers and signs the chart names, each exactly as the chart says | look at the frames |
 | 4 | "it gets worse" is spelled right where it is hidden (Part 6 on) | look at that scene's frame |
 | 5 | Nothing sexual, no gore | look at the frames |
+| 6 | Every seam holds: each picture follows from the one before it (the same place, the same damage, the same things carried) | look at each pair of neighbouring frames |
+| 7 | One single picture per scene, never a grid of panels | look at the frames |
 
 To pull frames: `ffmpeg -ss <seconds> -i short.mp4 -frames:v 1 frame.png`. A part that fails a check is
 fixed in its script and rendered again. It is never posted as it is.
